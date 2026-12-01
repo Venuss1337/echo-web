@@ -6,7 +6,7 @@ const root = document.documentElement;
 // The film is a separate download. Visitors who get the prints never use it.
 if (root.classList.contains('live')) {
   import('./stage')
-    .then(({ film }) => film())
+    .then(({ startFilm }) => startFilm())
     .catch((e) => {
       root.className = 'still';
       if (import.meta.env.DEV) console.error(e);

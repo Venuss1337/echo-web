@@ -1,7 +1,8 @@
 import { field } from './field';
 
-addEventListener('message', (e: MessageEvent<{ alpha: Uint8Array; w: number; h: number; to: MessagePort }>) => {
-  const { alpha, w, h, to } = e.data;
-  const d = field(alpha, w, h);
-  to.postMessage(d, [d.buffer]);
+/** Computes a distance field off the main thread. The result is handed back on the port that came with the request. */
+addEventListener('message', (e: MessageEvent<{ coverage: Uint8Array; width: number; height: number; to: MessagePort }>) => {
+  const { coverage, width, height, to } = e.data;
+  const distance = field(coverage, width, height);
+  to.postMessage(distance, [distance.buffer]);
 });

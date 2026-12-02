@@ -4,6 +4,9 @@
  */
 export type Ramp = [number[], number[], number[], number[]];
 
+/** How many sheets of paper make up one record. The cut patterns and the baked texture both depend on it. */
+export const SHEETS_PER_RECORD = 26;
+
 export const ramps: Ramp[] = [
   // 0 Low Sun
   [[0.105, 0.006, 0.04], [0.7, 0.03, 0.035], [1.0, 0.27, 0.035], [1.0, 0.82, 0.5]],

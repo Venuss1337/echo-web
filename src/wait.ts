@@ -1,86 +1,114 @@
 /**
- * The sheet before it is cut. The drawing is wait.css, and is on screen before any
- * of this runs; here it is told what has really happened, and put away.
+ * The sheet before it is cut. The drawing is wait.css, and is on screen before any of this runs;
+ * here it is told what has really happened, and put away.
+ *
+ * Everything it moves is a transform or an opacity, so it keeps moving smoothly while the film
+ * is being prepared on the same thread.
  */
+
 const root = document.documentElement;
-const el = document.querySelector<HTMLElement>('#wait');
+/** The waiting sheet. Missing once it has been put away, or on a page that never had one. */
+const waiting = document.querySelector<HTMLElement>('#wait');
 const SOFT = 'cubic-bezier(0.62, 0, 0.14, 1)';
 
-/** 1: the film has arrived. 2: its type is loaded and its sheets are cut. 3: the first scene has been drawn. */
-export function gate(n: 1 | 2 | 3) {
-  root.dataset.load = String(n);
-  performance.mark(`echo:${n}`);
+/**
+ * What has really happened, for the drawing to show (see data-load in wait.css):
+ * 1: the film has arrived. 2: its type is loaded and its sheets are cut. 3: the first scene has been drawn.
+ * The marks are for measuring the loading in developer tools.
+ */
+export function gate(step: 1 | 2 | 3) {
+  root.dataset.load = String(step);
+  performance.mark(`echo:${step}`);
 }
 
 /** Lets what was just changed reach the screen before something heavy is started. */
 export const breathe = () =>
   new Promise<void>((done) => {
-    const t = setTimeout(done, 60);
-    requestAnimationFrame(() => requestAnimationFrame(() => { clearTimeout(t); done(); }));
+    // Two frames, but no more than 60 ms: a hidden tab has no frames.
+    const timeout = setTimeout(done, 60);
+    requestAnimationFrame(() => requestAnimationFrame(() => { clearTimeout(timeout); done(); }));
   });
 
 /** Resolves once the waiting sheet is on the screen. Starting WebGL before that would hold it back. */
 export const painted = () =>
   within(700, new Promise<void>((done) => {
     if (document.hidden || performance.getEntriesByName('first-contentful-paint').length) return done();
-    new PerformanceObserver((l, o) => { if (l.getEntriesByName('first-contentful-paint').length) { o.disconnect(); done(); } }).observe({ type: 'paint', buffered: true });
+    new PerformanceObserver((list, observer) => {
+      if (list.getEntriesByName('first-contentful-paint').length) { observer.disconnect(); done(); }
+    }).observe({ type: 'paint', buffered: true });
   }));
 
-/** Resolves when a promise does, or when there has been enough waiting for it. */
-export const within = (ms: number, p: Promise<unknown>) =>
-  Promise.race([p.catch(() => {}), new Promise((r) => setTimeout(r, ms))]).then(() => {});
+/** Resolves when a promise does (even by failing), or when there has been enough waiting for it. */
+export const within = (ms: number, promise: Promise<unknown>) =>
+  Promise.race([promise.catch(() => {}), new Promise((resolve) => setTimeout(resolve, ms))]).then(() => {});
 
-/** The ring turns to face the sheet, its echoes catch up with it, and it touches down where the O will be. */
+/**
+ * The ring turns to face the sheet, its echoes catch up with it, and it touches down where the O will be.
+ *
+ * The waiting sheet shows the shadows of a ring (.h1, .h2, .h3, nearest first) and, once it has
+ * come down, the ring itself (.air .hang). Each is mid-way through its own endless motion, so
+ * this takes each one's current transform and opacity and eases it from there.
+ */
 export async function land() {
-  if (!el) return;
-  const shades = ['.h1', '.h2', '.h3'].map((s) => el.querySelector<HTMLElement>(s)!);
-  const paper = el.querySelector<HTMLElement>('.air .hang')!;
-  const here = Number(getComputedStyle(shades[0]).opacity);
+  if (!waiting) return;
+  const shadows = ['.h1', '.h2', '.h3'].map((selector) => waiting.querySelector<HTMLElement>(selector)!);
+  const ring = waiting.querySelector<HTMLElement>('.air .hang')!;
+  const shadowOpacity = Number(getComputedStyle(shadows[0]).opacity);
   // Too fast to have been noticed: there is nothing to put away.
-  if (here < 0.06) return;
-  const ms = 220 + 480 * here;
-  const played: Animation[] = [];
-  const to = (e: Element, frames: Keyframe[], duration: number, easing = SOFT) => played.push(e.animate(frames, { fill: 'forwards', duration, easing }));
-  shades.forEach((h, n) => {
-    const at = getComputedStyle(h);
-    const turned = getComputedStyle(h.firstElementChild!).transform;
-    const took = ms * (1 - n * 0.06);
+  if (shadowOpacity < 0.06) return;
+  // The more of the shadow has been seen, the longer it takes to land.
+  const duration = 220 + 480 * shadowOpacity;
+  const animations: Animation[] = [];
+  const animate = (element: Element, keyframes: Keyframe[], ms: number, easing = SOFT) => animations.push(element.animate(keyframes, { fill: 'forwards', duration: ms, easing }));
+
+  shadows.forEach((shadow, n) => {
+    const opacity = getComputedStyle(shadow).opacity;
+    const turned = getComputedStyle(shadow.firstElementChild!).transform;
+    // Each shadow behind the first lands a little sooner.
+    const ms = duration * (1 - n * 0.06);
     // The ring comes down along its own light and meets its shadow.
-    for (const e of n ? [h] : [h, paper]) {
-      to(e, [{ transform: getComputedStyle(e).transform }, { transform: 'none' }], took);
-      to(e.firstElementChild!, [{ transform: turned }, { transform: 'none' }], took);
+    for (const element of n ? [shadow] : [shadow, ring]) {
+      animate(element, [{ transform: getComputedStyle(element).transform }, { transform: 'none' }], ms);
+      animate(element.firstElementChild!, [{ transform: turned }, { transform: 'none' }], ms);
     }
-    to(h, n ? [{ opacity: at.opacity }, { opacity: at.opacity, offset: 0.35 }, { opacity: 0, offset: 0.9 }, { opacity: 0 }] : [{ opacity: at.opacity }, { opacity: 1 }], took, 'linear');
+    // The first shadow becomes solid, which is the ring. The others fade once they have arrived.
+    animate(shadow, n ? [{ opacity }, { opacity, offset: 0.35 }, { opacity: 0, offset: 0.9 }, { opacity: 0 }] : [{ opacity }, { opacity: 1 }], ms, 'linear');
   });
-  to(paper, [{ opacity: 0 }, { opacity: 0, offset: 0.5 }, { opacity: here, offset: 0.8 }, { opacity: here }], ms, 'linear');
-  await within(ms + 400, Promise.all(played.map((a) => a.finished)));
+  animate(ring, [{ opacity: 0 }, { opacity: 0, offset: 0.5 }, { opacity: shadowOpacity, offset: 0.8 }, { opacity: shadowOpacity }], duration, 'linear');
+  await within(duration + 400, Promise.all(animations.map((animation) => animation.finished)));
 }
 
-/** Straight into a chapter: the O opens until there is no sheet left. */
+/**
+ * Straight into a chapter: the O opens until there is no sheet left. The ring's inner edge is
+ * the O, so an ellipse starting there and growing until it covers the screen is the opening.
+ */
 export async function through(canvas: HTMLElement) {
-  const ring = el?.querySelector<HTMLElement>('.air i');
+  const ring = waiting?.querySelector<HTMLElement>('.air i');
   if (!ring) return;
-  // Its inner edge is the O.
-  const r = ring.getBoundingClientRect();
-  const edge = ring.clientLeft;
-  const x = r.left + r.width / 2;
-  const y = r.top + r.height / 2;
-  const a = r.width / 2 - edge;
-  const b = r.height / 2 - edge;
-  // Far enough that the furthest corner is inside.
-  const s = 1.02 * Math.max(...[[0, 0], [innerWidth, 0], [0, canvas.clientHeight], [innerWidth, canvas.clientHeight]].map(([u, v]) => Math.hypot((u - x) / a, (v - y) / b)));
-  const at = (n: number) => `ellipse(${a * n}px ${b * n}px at ${x}px ${y}px)`;
-  const o = { duration: 820, easing: 'cubic-bezier(0.62, 0, 0.2, 1)', fill: 'forwards' } as const;
+  const box = ring.getBoundingClientRect();
+  const borderWidth = ring.clientLeft;
+  const centreX = box.left + box.width / 2;
+  const centreY = box.top + box.height / 2;
+  // Radii of the ring's inner edge.
+  const radiusX = box.width / 2 - borderWidth;
+  const radiusY = box.height / 2 - borderWidth;
+  // How many times larger the ellipse must be for the furthest corner of the screen to be inside it (plus a little).
+  const corners = [[0, 0], [innerWidth, 0], [0, canvas.clientHeight], [innerWidth, canvas.clientHeight]];
+  const fullScale = 1.02 * Math.max(...corners.map(([x, y]) => Math.hypot((x - centreX) / radiusX, (y - centreY) / radiusY)));
+  const ellipse = (scale: number) => `ellipse(${radiusX * scale}px ${radiusY * scale}px at ${centreX}px ${centreY}px)`;
+  const timing = { duration: 820, easing: 'cubic-bezier(0.62, 0, 0.2, 1)', fill: 'forwards' } as const;
+  const opening = [{ clipPath: ellipse(1) }, { clipPath: ellipse(fullScale) }];
   // The chapter's type is on the far side of the sheet too.
-  const type = [...document.querySelectorAll('.pin.on')].map((e) => e.animate([{ clipPath: at(1) }, { clipPath: at(s) }], o));
-  const cut = canvas.animate([{ clipPath: at(1) }, { clipPath: at(s) }], o);
-  for (const h of el!.querySelectorAll('.h1, .air .hang')) h.animate([{ transform: 'none' }, { transform: `scale(${s})` }], o);
-  await within(1200, cut.finished);
-  for (const c of [cut, ...type]) c.cancel();
+  const typeAnimations = [...document.querySelectorAll('.pin.on')].map((element) => element.animate(opening, timing));
+  const canvasAnimation = canvas.animate(opening, timing);
+  for (const shadow of waiting!.querySelectorAll('.h1, .air .hang')) shadow.animate([{ transform: 'none' }, { transform: `scale(${fullScale})` }], timing);
+  await within(1200, canvasAnimation.finished);
+  // The clip paths are only needed while it plays.
+  for (const animation of [canvasAnimation, ...typeAnimations]) animation.cancel();
 }
 
-/** It has done its work. */
+/** The sheet has done its work: it is removed. If the film opened, a later visit knows it need only wait for it briefly. */
 export function clear(opened = true) {
-  el?.remove();
+  waiting?.remove();
   try { if (opened) localStorage.setItem('echo', '1'); } catch { /* a private window may say no */ }
 }
